@@ -86,7 +86,9 @@ scores into a common quality scale.
 
 The browser launches the five baselines and Search-R1 through separate requests so
 baseline columns can render while generation continues. It shows a compact six-method
-metric/latency table and side-by-side Search-R1 versus a selectable baseline, with title,
+metric/latency table and side-by-side Search-R1 versus a selectable baseline. The same
+`POST /api/search` endpoint accepts an explicit `methods` array and rejects unknown or
+empty selections. Each method result includes title,
 snippet, raw score, rank, and relevance status. Hero, failure, and backup wildcard
 presets are benchmark qids selected only after full evaluation; a live audience wildcard
 uses free-text mode. Client request versions prevent late responses from overwriting a
