@@ -6,6 +6,7 @@ import sys
 import unittest
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -279,6 +280,41 @@ class TransformersBackendTests(unittest.TestCase):
             TransformersBackend(revision="main")
         with self.assertRaisesRegex(ValueError, "snapshot"):
             TransformersBackend(model="another/model")
+
+    @unittest.skipUnless(importlib.util.find_spec("huggingface_hub"), "Hugging Face Hub is unavailable")
+    def test_unrelated_qwen2_directory_is_rejected(self):
+        from huggingface_hub import constants
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            unrelated = root / "unrelated"
+            unrelated.mkdir()
+            (unrelated / "config.json").write_text('{"model_type": "qwen2"}', encoding="utf-8")
+            with patch.object(constants, "HF_HUB_CACHE", str(root / "hub")):
+                with self.assertRaisesRegex(ValueError, "pinned.*snapshot"):
+                    TransformersBackend(model=unrelated)
+
+    @unittest.skipUnless(importlib.util.find_spec("huggingface_hub"), "Hugging Face Hub is unavailable")
+    def test_local_path_resolves_to_the_exact_models_pinned_snapshot(self):
+        from huggingface_hub import constants
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            cache = root / "hub"
+            repo = cache / ("models--" + MODEL_ID.replace("/", "--"))
+            pinned = repo / "snapshots" / MODEL_REVISION
+            other_repo = cache / "models--other--qwen" / "snapshots" / MODEL_REVISION
+            other_revision = repo / "snapshots" / ("0" * 40)
+            for snapshot in (pinned, other_repo, other_revision):
+                snapshot.mkdir(parents=True)
+                (snapshot / "config.json").write_text('{"model_type": "qwen2"}', encoding="utf-8")
+            alias = root / "checkpoint"
+            alias.symlink_to(pinned, target_is_directory=True)
+            with patch.object(constants, "HF_HUB_CACHE", str(cache)):
+                self.assertEqual(TransformersBackend(model=alias).model, str(pinned))
+                for rejected in (other_repo, other_revision):
+                    with self.subTest(path=rejected), self.assertRaises(ValueError):
+                        TransformersBackend(model=rejected)
 
     @unittest.skipUnless(
         importlib.util.find_spec("torch") and importlib.util.find_spec("transformers"),

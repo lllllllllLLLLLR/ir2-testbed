@@ -294,9 +294,17 @@ class TransformersBackend:
     def _validate_snapshot(snapshot: Path) -> Path:
         if not snapshot.is_dir():
             raise ValueError(f"Search-R1 model must be {MODEL_ID} or a local snapshot directory")
+        from huggingface_hub import snapshot_download
+        from huggingface_hub.utils import LocalEntryNotFoundError
+
         snapshot = snapshot.resolve()
-        if snapshot.parent.name == "snapshots" and snapshot.name != MODEL_REVISION:
-            raise ValueError(f"Search-R1 requires local checkpoint revision {MODEL_REVISION}")
+        required = f"Local Search-R1 model must resolve to the pinned cache snapshot for {MODEL_ID}@{MODEL_REVISION}"
+        try:
+            pinned = Path(snapshot_download(MODEL_ID, revision=MODEL_REVISION, local_files_only=True)).resolve()
+        except LocalEntryNotFoundError as exc:
+            raise ValueError(required) from exc
+        if snapshot != pinned:
+            raise ValueError(required)
         config_path = snapshot / "config.json"
         try:
             config = json.loads(config_path.read_text(encoding="utf-8"))
