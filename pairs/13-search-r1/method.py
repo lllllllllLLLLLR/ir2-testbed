@@ -127,10 +127,7 @@ def _repair_trace_tail(path: Path) -> None:
         for line_number, line in enumerate(stream, 1):
             start = stream.tell() - len(line)
             try:
-                record = json.loads(
-                    line.decode("utf-8"), object_pairs_hook=_unique_object,
-                    parse_constant=_reject_trace_constant,
-                )
+                record = json.loads(line.decode("utf-8"), parse_constant=_reject_trace_constant)
                 if not isinstance(record, dict):
                     raise ValueError("expected a JSON object")
             except ValueError as exc:

@@ -131,6 +131,20 @@ class BatchTests(unittest.TestCase):
         self.assertTrue(self.trace_path.read_bytes().startswith(first_trace))
         self.assertEqual([row["qid"] for row in self.read_trace()], ["q1", "q2"])
 
+    def test_resume_preserves_duplicate_key_trace_tail(self):
+        record = b'{"qid":"q1","qid":"q1"}'
+        self.trace_dir.mkdir()
+        for separator in (b"\n", b""):
+            with self.subTest(separator=separator):
+                save_atomic({"q1": {"d1": 1.0}}, self.path)
+                self.trace_path.write_bytes(record + separator)
+
+                run_dataset("scifact", CORPUS, QUERIES, OfflineLiveBackend(["<answer>retry</answer>"]),
+                            self.run_dir, trace_dir=self.trace_dir)
+
+                self.assertTrue(self.trace_path.read_bytes().startswith(record + b"\n"))
+                self.assertEqual([row["qid"] for row in self.read_trace()], ["q1", "q2"])
+
     def test_resume_rejects_earlier_corrupt_trace_record_without_advancing_checkpoint(self):
         run_dataset("scifact", CORPUS, {"q1": QUERIES["q1"]}, OfflineLiveBackend(),
                     self.run_dir, trace_dir=self.trace_dir)
