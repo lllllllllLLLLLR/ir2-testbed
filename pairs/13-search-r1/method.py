@@ -112,6 +112,42 @@ def validate_complete(run: Mapping[str, Ranking], queries: Queries) -> None:
         )
 
 
+def _reject_trace_constant(value: str) -> None:
+    raise ValueError(f"invalid JSON constant {value}")
+
+
+def _repair_trace_tail(path: Path) -> None:
+    """Check existing trace rows and repair only the last physical line."""
+    try:
+        stream = path.open("r+b")
+    except FileNotFoundError:
+        return
+
+    with stream:
+        for line_number, line in enumerate(stream, 1):
+            start = stream.tell() - len(line)
+            try:
+                record = json.loads(
+                    line.decode("utf-8"), object_pairs_hook=_unique_object,
+                    parse_constant=_reject_trace_constant,
+                )
+                if not isinstance(record, dict):
+                    raise ValueError("expected a JSON object")
+            except ValueError as exc:
+                if stream.read(1):
+                    raise ValueError(f"Invalid trace {path}, line {line_number}: {exc}") from exc
+                stream.truncate(start)
+                break
+            if not line.endswith(b"\n"):
+                stream.write(b"\n")
+                break
+        else:
+            return
+
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
 def _append_trace(path: Path, record: dict) -> None:
     line = json.dumps(record, ensure_ascii=False, allow_nan=False)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -146,6 +182,8 @@ def run_dataset(
     if not resume and (run_path.exists() or trace_path.exists()):
         raise ValueError(f"Artifacts already exist for {stem}. Use --resume or new output directories.")
     run = load_resume(run_path, selected, corpus) if resume else {}
+    if resume:
+        _repair_trace_tail(trace_path)
     missing = [qid for qid in selected if qid not in run]
     if missing:
         retriever = BM25Retriever(corpus)

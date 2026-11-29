@@ -100,6 +100,57 @@ class BatchTests(unittest.TestCase):
         self.assertEqual([row["qid"] for row in self.read_trace()], ["q1", "q2"])
         self.assertEqual(json.loads(self.path.read_text())["q1"], first_checkpoint["q1"])
 
+    def test_resume_repairs_truncated_trace_tail_and_preserves_valid_rows(self):
+        run_dataset("scifact", CORPUS, {"q1": QUERIES["q1"]}, OfflineLiveBackend(),
+                    self.run_dir, trace_dir=self.trace_dir)
+        first_trace = self.trace_path.read_bytes()
+        checkpoint = self.path.read_bytes()
+        for tail in (b'{"qid":"q2","answer":"\xe2\x82', b'{"qid":"q2"\n'):
+            with self.subTest(tail=tail):
+                self.path.write_bytes(checkpoint)
+                self.trace_path.write_bytes(first_trace + tail)
+                calls = []
+
+                run_dataset("scifact", CORPUS, QUERIES, OfflineLiveBackend(["<answer>retry</answer>"]),
+                            self.run_dir, calls.append, trace_dir=self.trace_dir)
+
+                self.assertEqual(calls, ["q2"])
+                self.assertTrue(self.trace_path.read_bytes().startswith(first_trace))
+                self.assertEqual([row["qid"] for row in self.read_trace()], ["q1", "q2"])
+                self.assertEqual(list(json.loads(self.path.read_text())), ["q1", "q2"])
+
+    def test_resume_preserves_valid_trace_tail_when_only_newline_is_missing(self):
+        run_dataset("scifact", CORPUS, {"q1": QUERIES["q1"]}, OfflineLiveBackend(),
+                    self.run_dir, trace_dir=self.trace_dir)
+        first_trace = self.trace_path.read_bytes()
+        self.trace_path.write_bytes(first_trace.removesuffix(b"\n"))
+
+        run_dataset("scifact", CORPUS, QUERIES, OfflineLiveBackend(["<answer>retry</answer>"]),
+                    self.run_dir, trace_dir=self.trace_dir)
+
+        self.assertTrue(self.trace_path.read_bytes().startswith(first_trace))
+        self.assertEqual([row["qid"] for row in self.read_trace()], ["q1", "q2"])
+
+    def test_resume_rejects_earlier_corrupt_trace_record_without_advancing_checkpoint(self):
+        run_dataset("scifact", CORPUS, {"q1": QUERIES["q1"]}, OfflineLiveBackend(),
+                    self.run_dir, trace_dir=self.trace_dir)
+        checkpoint = self.path.read_bytes()
+        valid_trace = self.trace_path.read_bytes()
+        corrupt_trace = valid_trace + b"{broken}\n" + valid_trace + b'{"qid":'
+        self.trace_path.write_bytes(corrupt_trace)
+        backend = OfflineLiveBackend()
+
+        with patch("testbed.load", return_value=(CORPUS, QUERIES, {})), \
+                patch("method.TransformersBackend", return_value=backend):
+            status, _, errors = self.run_cli("--resume")
+
+        self.assertEqual(status, 1)
+        self.assertIn("scifact.jsonl", errors)
+        self.assertIn("line 2", errors)
+        self.assertEqual(self.path.read_bytes(), checkpoint)
+        self.assertEqual(self.trace_path.read_bytes(), corrupt_trace)
+        self.assertEqual(backend.prompts, [])
+
     def test_save_atomic_uses_a_sibling_file_and_replaces_checkpoint(self):
         save_atomic({"q1": {"d1": 1.0}}, self.path)
         replacement = {"q1": {"d1": 1.0}, "q2": {"d2": 0.5}}
