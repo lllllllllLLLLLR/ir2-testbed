@@ -117,6 +117,38 @@ function start() {
     if (row.answer) content.append(node("strong", "Agent answer"), node("p", row.answer));
   }
 
+  function renderLive(progress) {
+    const steps = progress.steps ?? [];
+    byId("trace").open = true;
+    byId("trace-count").textContent = "live · step " + Math.max(steps.length, 1) + " · " + progress.elapsed_s.toFixed(0) + " s";
+    status.textContent = "Search-R1 is thinking and searching… " + progress.elapsed_s.toFixed(0) + " s";
+    const content = byId("trace-content");
+    content.replaceChildren();
+    const list = document.createElement("ol");
+    steps.forEach((step, i) => {
+      const li = document.createElement("li");
+      li.value = i + 1;
+      const text = step.text ?? "";
+      const action = text.match(/<(search|answer)>([\s\S]*?)(<\/\1>|$)/i);
+      const think = text.replace(/<(search|answer)>[\s\S]*$/i, "").replace(/<\/?think[\]>]/gi, "").replace(/\[\/?think\]/gi, "").trim();
+      const generating = progress.active && i === steps.length - 1 && !step.docs;
+      const skipped = !generating && action?.[1].toLowerCase() === "search" && !step.docs ? " · not run (repeated or empty query)" : "";
+      li.append(node("strong", action ? action[1].toLowerCase() + (generating ? " · writing…" : skipped) : (generating ? "thinking…" : "no valid action")));
+      if (action) li.append(node("p", action[2].trim()));
+      const box = node("p", think ? "Think: " + think : "Think: ", "think-box");
+      if (generating && !action) box.append(node("span", "", "live-cursor"));
+      li.append(box);
+      if (step.docs) {
+        const docs = document.createElement("ul");
+        docs.className = "live-docs";
+        for (const doc of step.docs) docs.append(node("li", doc.title || doc.docid));
+        li.append(node("p", "Retrieved " + step.docs.length + " abstracts:", "doc-meta"), docs);
+      }
+      list.append(li);
+    });
+    content.append(list);
+  }
+
   function render() {
     renderTable();
     renderRanking(baselineSelect.value, "baseline");
@@ -168,7 +200,17 @@ function start() {
     await loadGroup(baselines);
     if (!requests.current(request)) return;
     status.textContent = "Baseline request complete · Running Search-R1…";
-    await loadGroup([agent]);
+    const poll = setInterval(async () => {
+      try {
+        const progress = await (await fetch("/api/progress", {signal: request.signal})).json();
+        if (requests.current(request) && !rows[agent] && progress.active) renderLive(progress);
+      } catch (cause) { /* the final result below still renders */ }
+    }, 700);
+    try {
+      await loadGroup([agent]);
+    } finally {
+      clearInterval(poll);
+    }
     if (!requests.current(request)) return;
     const issues = [...new Set(Object.values(rows).filter(row => row.status !== "ok")
       .map(row => row.error?.message ?? row.stop_reason ?? row.status))];

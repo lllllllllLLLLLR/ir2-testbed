@@ -101,6 +101,95 @@ def _agent_run(text, retriever, backend, config):
                      [asdict(e) for e in result.events], result.answer, result.stop_reason)
 
 
+class LiveTrace:
+    """What the running Search-R1 query has produced so far, polled by the page through /api/progress."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._state = {"active": False, "question": "", "started": 0.0, "steps": []}
+
+    def begin(self, question):
+        with self._lock:
+            self._state = {"active": True, "question": question, "started": time.time(), "steps": []}
+
+    def new_generation(self):
+        with self._lock:
+            self._state["steps"].append({"text": "", "docs": None})
+
+    def text(self, text):
+        with self._lock:
+            if self._state["steps"]:
+                self._state["steps"][-1]["text"] = text
+
+    def searched(self, query, docs):
+        with self._lock:
+            if self._state["steps"]:
+                self._state["steps"][-1].update(query=query, docs=docs)
+
+    def finish(self):
+        with self._lock:
+            self._state["active"] = False
+
+    def snapshot(self):
+        with self._lock:
+            state = json.loads(json.dumps(self._state))
+        state["elapsed_s"] = round(time.time() - state["started"], 1) if state["started"] else 0.0
+        return state
+
+
+TRACE = LiveTrace()
+
+
+class _TokenStreamer:
+    """transformers streamer: the first put() is the prompt, every later one is a new token."""
+
+    def __init__(self, tokenizer, trace):
+        self.tokenizer, self.trace, self.ids, self.prompt_seen = tokenizer, trace, [], False
+
+    def put(self, value):
+        if not self.prompt_seen:
+            self.prompt_seen = True
+            return
+        self.ids.extend(value.reshape(-1).tolist())
+        self.trace.text(self.tokenizer.decode(self.ids, skip_special_tokens=True))
+
+    def end(self):
+        pass
+
+
+def _stream_generations(backend, trace):
+    """Route every generate() call of a loaded TransformersBackend through a token streamer, once."""
+    if getattr(backend, "_streams_trace", False) or not hasattr(backend, "load"):
+        return
+    backend.load()
+    original = backend._model.generate
+
+    def generate(*args, **kwargs):
+        trace.new_generation()
+        return original(*args, streamer=_TokenStreamer(backend._tokenizer, trace), **kwargs)
+
+    backend._model.generate = generate
+    backend._streams_trace = True
+
+
+class TracingRetriever:
+    """Report each agent search (not the initial ranking of the question) to the live trace."""
+
+    def __init__(self, retriever, trace, depth):
+        self._retriever, self._trace, self._depth = retriever, trace, depth
+        self.corpus = retriever.corpus
+        self._initial = True
+
+    def search(self, text, depth):
+        ranking = self._retriever.search(text, depth)
+        if self._initial:
+            self._initial = False
+        else:
+            self._trace.searched(text, [{"docid": d, "title": self.corpus[d]["title"]}
+                                        for d in list(ranking)[:self._depth]])
+        return ranking
+
+
 class RecordedRetriever:
     def __init__(self, preset, corpus):
         self.corpus = corpus
@@ -224,7 +313,14 @@ class LiveResources:
                     backend.load()
                     return backend
                 self._load("search-r1", _lazy_agent)
-            return _agent_run(text, self.get("bm25"), self.get(method), self.config)
+            backend = self.get(method)
+            _stream_generations(backend, TRACE)
+            TRACE.begin(text)
+            try:
+                return _agent_run(text, TracingRetriever(self.get("bm25"), TRACE, self.config.observation_depth),
+                                  backend, self.config)
+            finally:
+                TRACE.finish()
         if qid is not None:
             cache = self.get("cache/" + method)
             if qid not in cache:
@@ -410,6 +506,9 @@ def handler_for(engine, web_root=PAIR / "web"):
                 path = urlsplit(self.path).path
                 if path == "/api/status":
                     self._json(200, engine.status())
+                    return
+                if path == "/api/progress":
+                    self._json(200, TRACE.snapshot())
                     return
                 if path in static:
                     filename, mime = static[path]

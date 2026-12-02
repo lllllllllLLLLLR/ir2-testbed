@@ -106,3 +106,9 @@ h4 { font-size: 1.18rem; }
   summary { padding-block: .35rem; }
   .ranking { padding-block: .55rem; }
 }
+
+/* Live Search-R1 trace while the agent runs */
+.live-cursor { display: inline-block; width: .5em; height: 1em; margin-left: 2px; vertical-align: text-bottom; background: var(--accent); animation: live-blink 1s steps(1) infinite; }
+.live-docs { margin: .15rem 0 .3rem 1.2rem; font-size: .88rem; color: #36505d; list-style: disc; }
+@keyframes live-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .live-cursor { animation: none; } }
