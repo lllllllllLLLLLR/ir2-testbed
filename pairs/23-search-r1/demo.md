@@ -41,7 +41,23 @@ python3 pairs/23-search-r1/demo.py serve --dataset scifact --device auto --port 
 
 Then open `http://127.0.0.1:8000/` in a browser:
 - Click the **Quick cases** pills (`Hero #1`, `Hero #2`, `Failure`, `Backup wildcard`) to load all 6 systems and expand **Search-R1 trace**.
-- Click **Live Audience Wildcard (Free text)** to enter any live question from the discussants or audience (the 5 pre-indexed baselines render immediately; Search-R1 runs live on the local checkpoint and renders its full trace right after, with metrics marked `N/A` and documents `unjudged`).
+- Click **Live Audience Wildcard (Free text)** to enter any live question from the discussants or audience (the 5 pre-indexed baselines render immediately; Search-R1 runs live on the local checkpoint, with metrics marked `N/A` and documents `unjudged`).
+- **Live trace**: while Search-R1 runs live, the trace panel opens and updates about once a second from `GET /api/progress`: its reasoning appears token by token, each `<search>` query is shown as soon as it is issued, followed by the titles of the 3 abstracts it read. Cached presets return at once and show the stored trace.
+
+### Without a local GPU: Google Colab
+
+Select a T4 GPU runtime, then run in one cell (about 10 minutes):
+
+```python
+!git clone -q --branch 23-search-r1 https://github.com/lllllllllLLLLLR/ir2-testbed.git
+%cd ir2-testbed
+!pip -q install -r pairs/23-search-r1/requirements.txt && python -m nltk.downloader -q stopwords
+!python pairs/23-search-r1/demo.py prepare --datasets scifact --systems bm25 minilm bge rrf ce
+import subprocess; subprocess.Popen("python pairs/23-search-r1/demo.py serve --dataset scifact --device cuda --port 8000 > serve.log 2>&1", shell=True)
+from google.colab.output import eval_js; print(eval_js("google.colab.kernel.proxyPort(8000)"))   # open once serve.log says "live demo at"
+```
+
+The printed URL opens only in a browser signed in to the same Google account. Without `runs/` and `traces/`, the presets run live on the GPU (about 30 s each, greedy decoding reproduces the numbers in the table above).
 
 ## 3. Offline Rehearsal & Fallback Plan
 
